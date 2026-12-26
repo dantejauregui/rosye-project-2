@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { render, imageFile } from './draw'
 import { PALETTE } from './palette'
+import { Icon, Lang } from './ui'
 import { WHATSAPP } from './config'
 
 export default function Paint() {
@@ -23,22 +24,20 @@ export default function Paint() {
   }
   const wa = () => `https://wa.me/${WHATSAPP.replace(/\D/g, '')}?text=${encodeURIComponent(t('message'))}`
 
-  // Sin menú de compartir: copia la imagen para pegarla en el chat (no guarda archivos)
-  function copy(file) {
-    const done = navigator.clipboard?.write && window.ClipboardItem
-      ? navigator.clipboard.write([new ClipboardItem({ 'image/png': file })])
-      : Promise.reject()
-    done.then(() => setStatus('paste'), () => setStatus('noImage'))
-  }
-  // El botón es un enlace a WhatsApp; en celulares con HTTPS se usa el menú de compartir
-  function share(e) {
-    if (!strokes.current.length) { e.preventDefault(); return setStatus('empty') }
+  // Paso 1: guardar la imagen. En iPhone se usa el menú "Guardar imagen" para que llegue a Fotos
+  async function save() {
+    if (!strokes.current.length) return setStatus('empty')
     const file = imageFile(strokes.current)
-    if (!(matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [file] }))) return copy(file)
-    e.preventDefault()
-    navigator.share({ files: [file], text: t('message') }).catch(err => {
-      if (err.name !== 'AbortError') location.href = wa()
-    })
+    const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1)
+    if (ios && navigator.canShare?.({ files: [file] })) {
+      setStatus('iosSave')
+      try { await navigator.share({ files: [file] }) } catch { return }
+    } else {
+      const a = document.createElement('a')
+      a.href = URL.createObjectURL(file); a.download = file.name; a.click()
+      setTimeout(() => URL.revokeObjectURL(a.href), 10000)
+    }
+    setStatus('attach')
   }
   const point = e => {
     const r = canvas.current.getBoundingClientRect()
@@ -65,18 +64,25 @@ export default function Paint() {
   const undo = () => { if (active.current) return; strokes.current = strokes.current.slice(0, -1); redraw(); changed() }
   const reset = () => { if (confirm(t('confirm'))) { strokes.current = []; redraw(); changed() } }
 
-  return <main>
-    <a className="back" href="/">← {t('home')}</a>
-    <canvas ref={canvas} width="1000" height="1000" onPointerDown={down} onPointerMove={move}
-      onPointerUp={up} onPointerCancel={up} onLostPointerCapture={up} />
-    <p role="status">{status ? t(status) : t('hint')}</p>
-    <div className="palette">{PALETTE.map((c, i) =>
-      <button key={c} aria-label={`${t('color')} ${i + 1}`} aria-pressed={c === color}
-        style={{ background: c }} onClick={() => setColor(c)} />)}</div>
-    <div className="row">
-      <button onClick={undo}>↩️ {t('undo')}</button>
-      <button onClick={reset}>🗑️ {t('reset')}</button>
-    </div>
-    <a className="big whatsapp" href={wa()} target="_blank" rel="noreferrer" onClick={share}>💬 {t('contact')}</a>
-  </main>
+  return <div className="paint">
+    <header><a className="pill" href="/">← {t('home')}</a><Lang /></header>
+    <main>
+      <canvas ref={canvas} width="1000" height="1000" onPointerDown={down} onPointerMove={move}
+        onPointerUp={up} onPointerCancel={up} onLostPointerCapture={up} />
+      <p role="status">{status ? t(status) : t('hint')}</p>
+      <div className="palette">{PALETTE.map((c, i) =>
+        <button key={c} aria-label={`${t('color')} ${i + 1}`} aria-pressed={c === color}
+          style={{ background: c }} onClick={() => setColor(c)} />)}</div>
+      <div className="row">
+        <button className="pill" onClick={undo}><Icon n="undo" />{t('undo')}</button>
+        <button className="pill" onClick={reset}><Icon n="trash" />{t('reset')}</button>
+      </div>
+      {status !== 'attach'
+        ? <button className="btn wide" onClick={save}>1. {t('saveStep')}</button>
+        : <>
+          <a className="btn green wide" href={wa()} target="_blank" rel="noreferrer"><Icon n="chat" />2. {t('sendStep')}</a>
+          <button className="pill wide again" onClick={save}>{t('saveAgain')}</button>
+        </>}
+    </main>
+  </div>
 }
